@@ -116,6 +116,6 @@ If the old set keeps you company, [support the project on Patreon](https://patre
 
 [badge-licence]: https://img.shields.io/github/license/kay-dutch/nosignal-scr?style=for-the-badge&color=green&cacheSeconds=3600
 [badge-rust]: https://img.shields.io/badge/Rust-%23000000.svg?style=for-the-badge&logo=rust&logoColor=white
-[badge-release]: https://img.shields.io/github/v/release/kay-dutch/nosignal-scr?style=for-the-badge&color=FF7846&label=release
+[badge-release]: https://img.shields.io/github/v/release/kay-dutch/nosignal-scr?style=for-the-badge&color=green&label=release
 [badge-ci]: https://img.shields.io/github/actions/workflow/status/kay-dutch/nosignal-scr/release.yml?style=for-the-badge&label=build
 [badge-platforms]: https://img.shields.io/badge/macOS%20%7C%20Windows-screen%20saver-FF7846?style=for-the-badge
