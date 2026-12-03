@@ -1,0 +1,53 @@
+[workspace]
+members = ["crates/nosignal-core", "crates/nosignal", "crates/nosignal-saver"]
+# nosignal-saver is the macOS .saver bundle; build it explicitly on macOS
+# with scripts/build-mac-saver.sh.
+default-members = ["crates/nosignal-core", "crates/nosignal"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/kay-dutch/nosignal-scr"
+
+[workspace.dependencies]
+nosignal-core = { path = "crates/nosignal-core" }
+rayon = "1.10"
+fastrand = "2.3"
+thiserror = "2"
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+hostname = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4.5", features = ["derive"] }
+winit = "0.30"
+softbuffer = "0.4"
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "warn"
+print_stdout = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+debug = 1
+
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true
+debug = false

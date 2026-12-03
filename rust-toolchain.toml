@@ -1,0 +1,4 @@
+# Any stable toolchain from 1.85 (edition 2024) on works; this just records
+# what the project was last verified with.
+[toolchain]
+channel = "stable"

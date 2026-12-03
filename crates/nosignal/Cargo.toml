@@ -1,0 +1,32 @@
+[package]
+name = "nosignal"
+description = "NoSignal: an old analog TV set as a screensaver, for macOS and Windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "nosignal"
+path = "src/main.rs"
+
+[dependencies]
+nosignal-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+winit.workspace = true
+softbuffer.workspace = true
+image.workspace = true
+fastrand.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSResponder"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry"] }
+raw-window-handle = "0.6"
+
+[lints]
+workspace = true

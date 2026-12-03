@@ -1,0 +1,7 @@
+/target
+/dist
+/nosignal-*.png
+.DS_Store
+*.mp4
+*.tar.gz
+/assets/originals/
