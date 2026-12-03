@@ -56,6 +56,7 @@ Name: "activate"; Description: "Make {#AppName} the active screen saver"
 Source: "..\dist\{#AppScr}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md";      DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE";        DestDir: "{app}"; Flags: ignoreversion
+Source: "..\NOTICE";         DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName} settings";            Filename: "{app}\{#AppScr}"; Parameters: "/c"

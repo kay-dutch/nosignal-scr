@@ -109,7 +109,8 @@ keyboard tools press those by themselves.
 
 The television simulation grew out of analogtv by Trevor Blackwell, from
 xscreensaver. The captions use the Bebas Neue typeface (SIL Open Font
-License). NoSignal is MIT-licensed: see [LICENSE](LICENSE).
+License). NoSignal is MIT-licensed: see [LICENSE](LICENSE), and
+[NOTICE](NOTICE) for the parts that come from others.
 
 If the old set keeps you company, [support the project on Patreon](https://patreon.com/k_dutch).
 

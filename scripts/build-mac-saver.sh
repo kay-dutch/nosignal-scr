@@ -47,6 +47,8 @@ printf 'BNDL????' > "$OUT/Contents/PkgInfo"
 # chooser loads it with NSBundle imageForResource:"thumbnail"; Info.plist
 # also names it, ScreenSaverThumbnail).  Same recipe as Drivey's.
 cp assets/saver/thumbnail.png "assets/saver/thumbnail@2x.png" "$OUT/Contents/Resources/"
+# The licences travel with the bundle (the analogtv notice asks for that).
+cp LICENSE NOTICE "$OUT/Contents/Resources/"
 tiffutil -cathidpicheck assets/saver/thumbnail.png "assets/saver/thumbnail@2x.png" \
   -out "$OUT/Contents/Resources/thumbnail.tiff" 2>/dev/null
 codesign --force --sign - --timestamp=none "$OUT"

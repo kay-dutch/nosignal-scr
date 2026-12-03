@@ -75,7 +75,7 @@ jobs:
         run: |
           $stage = "dist\portable"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item dist\NoSignal.scr, README.md, LICENSE $stage
+          Copy-Item dist\NoSignal.scr, README.md, LICENSE, NOTICE $stage
           Compress-Archive -Path "$stage\*" -DestinationPath "dist\nosignal-${{ needs.version.outputs.version }}-win64.zip" -Force
           Remove-Item -Recurse -Force $stage
 
