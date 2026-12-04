@@ -245,6 +245,7 @@ define_class!(
             // goes now that nothing is shown by it.
             let previous = SHEET.with(|cell| cell.borrow_mut().replace(sheet));
             drop(previous);
+            SERVED_OPTIONS.store(true, std::sync::atomic::Ordering::Relaxed);
             tracing::info!(stale = stale.is_some(), "settings sheet requested");
             Some(window)
         }
@@ -439,10 +440,23 @@ thread_local! {
 /// ScreenSaverMinimal and liquid-glass-screensaver both document it; this
 /// is liquid-glass's fix).  The host is disposable: macOS starts a fresh
 /// one for the next run, preview or Options.
+///
+/// Except a host that has served the Options sheet: System Settings keeps
+/// its connection to that one, and when it went away under it ("Legacy
+/// screen saver did terminate", ViewBridge error 17) Options showed
+/// nothing again until System Settings and legacyScreenSaver were
+/// restarted.  Drivey found it on 2026-12-04; this is its fix.
 fn leave_host(why: &str) {
+    if SERVED_OPTIONS.load(std::sync::atomic::Ordering::Relaxed) {
+        tracing::info!(why, "staying: this host serves the Options sheet");
+        return;
+    }
     tracing::info!(why, "leaving the screen saver host process");
     std::process::exit(0);
 }
+
+/// Whether this process has handed System Settings an Options sheet.
+static SERVED_OPTIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Register the process-wide observer for the saver stopping and for sleep
 /// (once; on the main thread).

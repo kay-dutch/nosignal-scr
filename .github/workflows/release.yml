@@ -50,14 +50,12 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
 
-      # Not --workspace here: the macOS saver crate only builds on macOS,
-      # so Windows checks the default members (the app and the core).
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --locked
+        run: cargo test --workspace --locked
 
       - name: Build NoSignal.scr
         run: powershell -ExecutionPolicy Bypass -File scripts\build-windows-scr.ps1

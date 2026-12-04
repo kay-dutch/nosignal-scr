@@ -10,7 +10,10 @@ repository.workspace = true
 name = "nosignal_saver"
 crate-type = ["cdylib"]
 
-[dependencies]
+# The crate is macOS only (`#![cfg(target_os = "macos")]` in lib.rs), so
+# are its dependencies: elsewhere it builds empty, and `cargo test
+# --workspace` works on Windows too.
+[target.'cfg(target_os = "macos")'.dependencies]
 nosignal-core.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
