@@ -23,7 +23,7 @@ use objc2::{
 use objc2_app_kit::{
     NSBackingStoreType, NSBitmapImageRep, NSButton, NSColor, NSControlStateValueOff,
     NSControlStateValueOn, NSDeviceRGBColorSpace, NSFont, NSPopUpButton, NSScreen, NSTextAlignment,
-    NSTextField, NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
+    NSTextField, NSView, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     NSDistributedNotificationCenter, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
@@ -169,6 +169,9 @@ struct Ivars {
     /// Set by `stopAnimation`, cleared by `startAnimation`: a view the host
     /// stopped must not start itself again from `drawRect:`.
     host_stopped: std::cell::Cell<bool>,
+    /// Whether the animation was started by `drawRect:` (for System
+    /// Settings' preview) rather than by the host.
+    self_started: std::cell::Cell<bool>,
 }
 
 define_class!(
@@ -196,6 +199,7 @@ define_class!(
                 ticks: std::cell::Cell::new(0),
                 draws: std::cell::Cell::new(0),
                 host_stopped: std::cell::Cell::new(false),
+                self_started: std::cell::Cell::new(false),
             });
             // SAFETY: calling the superclass's designated initializer.
             let this: Option<Retained<Self>> = unsafe { msg_send![super(this), initWithFrame: frame, isPreview: is_preview] };
@@ -260,7 +264,11 @@ define_class!(
             // SAFETY: calling the superclass implementation.
             let _: () = unsafe { msg_send![super(self), startAnimation] };
             self.ivars().host_stopped.set(false);
-            tracing::info!(in_window = self.window().is_some(), "startAnimation");
+            self.ivars().self_started.set(false);
+            let level = self.window().map(|w| w.level());
+            let visible = self.window().map(|w| w.occlusionState().contains(NSWindowOcclusionState::Visible));
+            let on_screen = self.window().map(|w| w.isVisible());
+            tracing::info!(in_window = self.window().is_some(), ?level, ?visible, ?on_screen, "startAnimation");
             self.ensure_engine();
             self.send_size();
         }
@@ -311,8 +319,18 @@ define_class!(
         fn animate_one_frame(&self) {
             let ticks = self.ivars().ticks.get() + 1;
             self.ivars().ticks.set(ticks);
-            if ticks == 1 {
-                tracing::info!("first animateOneFrame");
+            if ticks == 1 || ticks.is_multiple_of(300) {
+                let visible = self.window().map(|w| w.occlusionState().contains(NSWindowOcclusionState::Visible));
+                tracing::info!(ticks, ?visible, self_started = self.ivars().self_started.get(), "animateOneFrame");
+            }
+            // An animation started for System Settings' preview ends with
+            // System Settings (checked every two seconds).
+            if self.ivars().self_started.get() && ticks.is_multiple_of(60) && !system_settings_running() {
+                tracing::info!("System Settings closed: stopping the preview's animation");
+                // SAFETY: plain call on a fully initialised view, on the main
+                // thread; no borrow of the view's state is held here.
+                unsafe { self.stopAnimation() };
+                return;
             }
             self.ensure_engine();
             if self.take_newest_frame() {
@@ -331,16 +349,21 @@ define_class!(
             // area) and stopped views stay still.  Drivey found this first.
             // SAFETY: plain query on a fully initialised view.
             let animating = unsafe { self.isAnimating() };
+            // Only while System Settings is open: WallpaperAgent also keeps
+            // a host with a view it only draws, ready for the next run, and
+            // starting that one burned a third of a core unseen (2026-12-04).
             if !animating
                 && !self.ivars().host_stopped.get()
                 && bounds.size.width >= 1.0
                 && bounds.size.height >= 1.0
                 && self.window().is_some_and(|w| w.isVisible())
+                && system_settings_running()
             {
-                tracing::info!("drawn but never started: starting the animation");
+                tracing::info!("drawn but never started: starting the animation for System Settings");
                 // SAFETY: plain call on a fully initialised view, on the main
                 // thread; no borrow of the view's state is held here.
                 unsafe { self.startAnimation() };
+                self.ivars().self_started.set(true);
             }
             // The host may draw on its own schedule without ever calling
             // animateOneFrame (the System Settings preview often does), so
@@ -451,12 +474,34 @@ fn leave_host(why: &str) {
         tracing::info!(why, "staying: this host serves the Options sheet");
         return;
     }
+    // While System Settings is open it may be connected to any host: the
+    // one drawing its preview too, and when that one quit (2026-12-04,
+    // 11:15) the next Options went to a fresh host and never showed.  The
+    // window level cannot tell the hosts apart (a full-screen run draws
+    // into a remote window at level -2147483625), so go only when System
+    // Settings is not running: the real saver, started by idle time.
+    if system_settings_running() {
+        tracing::info!(
+            why,
+            "staying: System Settings is open and may use this host"
+        );
+        return;
+    }
     tracing::info!(why, "leaving the screen saver host process");
     std::process::exit(0);
 }
 
 /// Whether this process has handed System Settings an Options sheet.
 static SERVED_OPTIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether System Settings (still `com.apple.systempreferences`) is running.
+fn system_settings_running() -> bool {
+    objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(
+        &NSString::from_str("com.apple.systempreferences"),
+    )
+    .count()
+        > 0
+}
 
 /// Register the process-wide observer for the saver stopping and for sleep
 /// (once; on the main thread).
