@@ -60,7 +60,7 @@ Then pick NoSignal under **System Settings → Wallpaper → Screen Saver**.
 
 <img src="docs/three-screens.jpg" alt="Three screens during a channel change walking left to right: the left one already shows the PTV test card, the middle one is rolling, the right one still shows the Soviet card" width="820">
 
-<sub>A channel change walking left to right.</sub>
+<sub>Multi-monitor animations: A channel change walking left to right.</sub>
 
 ## Settings
 
