@@ -21,6 +21,11 @@ the broadcast signal to the glowing screen.
 <sub>The PTV test card, as the old set shows it.</sub>
 
 ---
+<img src="docs/three-screens.jpg" alt="Three screens during a channel change walking left to right: the left one already shows the PTV test card, the middle one is rolling, the right one still shows the Soviet card" width="820">
+
+<sub>Multi-monitor animations: A channel change walking left to right.</sub>
+
+---
 
 ## Install
 
@@ -58,9 +63,7 @@ Then pick NoSignal under **System Settings → Wallpaper → Screen Saver**.
 - **Several monitors:** each screen is its own set, and channel changes
   walk across them one after another.
 
-<img src="docs/three-screens.jpg" alt="Three screens during a channel change walking left to right: the left one already shows the PTV test card, the middle one is rolling, the right one still shows the Soviet card" width="820">
 
-<sub>Multi-monitor animations: A channel change walking left to right.</sub>
 
 ## Settings
 
