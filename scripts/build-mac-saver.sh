@@ -42,10 +42,12 @@ install_name_tool -id "@executable_path/../MacOS/NoSignal" "$OUT/Contents/MacOS/
 printf 'BNDL????' > "$OUT/Contents/PkgInfo"
 # The picture System Settings shows in its screen saver chooser (without
 # it, a generic spiral): thumbnail.png 90x58 and thumbnail@2x.png 180x116,
-# RGB without alpha, rendered from the PTV card through the set, plus the
-# same pair joined into a HiDPI thumbnail.tiff as Aerial ships it (the
-# chooser loads it with NSBundle imageForResource:"thumbnail"; Info.plist
-# also names it, ScreenSaverThumbnail).  Same recipe as Drivey's.
+# RGB without alpha, plus the same pair joined into a HiDPI thumbnail.tiff
+# as Aerial ships it (the chooser, WallpaperLegacyExtension, loads it with
+# NSBundle imageForResource:"thumbnail" once and caches the tile for good;
+# see the install step).  The picture is the plain EBU colour bars, no TV
+# effects: assets/testcards/ebu-colour-bars.png cropped to its middle
+# 768x495 (45:29, every bar whole) and scaled with sips.
 cp assets/saver/thumbnail.png "assets/saver/thumbnail@2x.png" "$OUT/Contents/Resources/"
 # The licences travel with the bundle (the analogtv notice asks for that).
 cp LICENSE NOTICE "$OUT/Contents/Resources/"
@@ -60,6 +62,17 @@ if [ "$mode" = install ]; then
   rm -rf "$DEST/NoSignal.saver"
   cp -R "$OUT" "$DEST/"
   echo "installed to $DEST/NoSignal.saver"
+  # The chooser caches each saver's tile once, as
+  # sha256("<bundle path>-NoSignal").png, and never reads the bundle again,
+  # so a new picture would not show.  Drop our tile so the next look at the
+  # list makes a new one.  The extension is left running: stopping it under
+  # an open System Settings left an empty dark tile (Drivey, 2026-12-04).
+  cache="$(getconf DARWIN_USER_CACHE_DIR)com.apple.wallpaper.extension.legacy/com.apple.wallpaper.legacy.thumbnails"
+  key="$(printf '%s' "$DEST/NoSignal.saver-NoSignal" | shasum -a 256 | cut -d' ' -f1)"
+  if [ -n "$key" ] && [ -f "$cache/$key.png" ]; then
+    rm -f -- "$cache/$key.png"
+    echo "cleared the chooser's cached tile; quit and reopen System Settings to see the new one"
+  fi
   echo "Open System Settings > Screen Saver and pick NoSignal."
   echo "If it was already selected, the legacyScreenSaver process may need a nudge:"
   echo "  killall legacyScreenSaver 2>/dev/null; killall \"System Settings\" 2>/dev/null"

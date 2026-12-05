@@ -22,12 +22,13 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSBackingStoreType, NSBitmapImageRep, NSButton, NSColor, NSControlStateValueOff,
-    NSControlStateValueOn, NSDeviceRGBColorSpace, NSFont, NSPopUpButton, NSScreen, NSTextAlignment,
-    NSTextField, NSView, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
+    NSControlStateValueOn, NSDeviceRGBColorSpace, NSFont, NSPanel, NSPopUpButton, NSScreen,
+    NSTextAlignment, NSTextField, NSView, NSWindow, NSWindowOcclusionState, NSWindowStyleMask,
+    NSWorkspace,
 };
 use objc2_foundation::{
-    NSDistributedNotificationCenter, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
-    NSSize, NSString, NSTimeInterval, NSURL,
+    NSArray, NSDictionary, NSDistributedNotificationCenter, NSNotification, NSNumber, NSObject,
+    NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimeInterval, NSURL,
 };
 use objc2_screen_saver::ScreenSaverView;
 
@@ -172,6 +173,10 @@ struct Ivars {
     /// Whether the animation was started by `drawRect:` (for System
     /// Settings' preview) rather than by the host.
     self_started: std::cell::Cell<bool>,
+    /// The settings file's modification time when the engine started, and
+    /// when it was last looked at (see `restart_if_settings_changed`).
+    settings_stamp: std::cell::Cell<Option<std::time::SystemTime>>,
+    settings_checked: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 define_class!(
@@ -200,6 +205,8 @@ define_class!(
                 draws: std::cell::Cell::new(0),
                 host_stopped: std::cell::Cell::new(false),
                 self_started: std::cell::Cell::new(false),
+                settings_stamp: std::cell::Cell::new(None),
+                settings_checked: std::cell::Cell::new(None),
             });
             // SAFETY: calling the superclass's designated initializer.
             let this: Option<Retained<Self>> = unsafe { msg_send![super(this), initWithFrame: frame, isPreview: is_preview] };
@@ -233,14 +240,13 @@ define_class!(
             let mtm = MainThreadMarker::from(self);
             // A fresh sheet on every click: a window kept from an earlier
             // click can come back frozen once the host has wedged (see
-            // liquid-glass-screensaver's notes).  An earlier sheet still
-            // attached is ended first, so it cannot hold up the new one.
+            // liquid-glass-screensaver's notes).  One Options sheet at a
+            // time: an earlier one still up here saves and closes first, and
+            // any other NoSignal host is told to do the same with its own.
             let stale = SHEET.with(|cell| {
-                cell.borrow().as_ref().and_then(|old| {
-                    let window = old.window();
-                    window.sheetParent().map(|parent| parent.endSheet(&window))
-                })
+                cell.borrow().as_ref().is_some_and(|old| old.save_if_open("a newer sheet here"))
             });
+            announce_options();
             let sheet = SettingsSheet::new(Settings::load(), mtm);
             let window = sheet.window();
             // The controller lives here, not in a view: System Settings may
@@ -250,7 +256,12 @@ define_class!(
             let previous = SHEET.with(|cell| cell.borrow_mut().replace(sheet));
             drop(previous);
             SERVED_OPTIONS.store(true, std::sync::atomic::Ordering::Relaxed);
-            tracing::info!(stale = stale.is_some(), "settings sheet requested");
+            tracing::info!(stale, window = window.windowNumber(), "settings sheet requested");
+            SHEET.with(|cell| {
+                if let Some(sheet) = cell.borrow().as_ref() {
+                    sheet.check_shown_later();
+                }
+            });
             Some(window)
         }
 
@@ -332,6 +343,7 @@ define_class!(
                 unsafe { self.stopAnimation() };
                 return;
             }
+            self.restart_if_settings_changed();
             self.ensure_engine();
             if self.take_newest_frame() {
                 self.setNeedsDisplay(true);
@@ -368,6 +380,7 @@ define_class!(
             // The host may draw on its own schedule without ever calling
             // animateOneFrame (the System Settings preview often does), so
             // start the engine and pick up the newest frame here too.
+            self.restart_if_settings_changed();
             self.ensure_engine();
             self.take_newest_frame();
             let draws = self.ivars().draws.get() + 1;
@@ -448,6 +461,20 @@ define_class!(
         fn system_will_sleep(&self, _note: &NSNotification) {
             leave_host("will sleep");
         }
+
+        #[unsafe(method(optionsOpened:))]
+        fn options_opened(&self, note: &NSNotification) {
+            // Another host's sheet: ours, if it is still up, saves and goes.
+            let from = note.object().and_then(|o| o.downcast::<NSString>().ok());
+            if from.is_some_and(|pid| pid.to_string() == std::process::id().to_string()) {
+                return;
+            }
+            SHEET.with(|cell| {
+                if let Some(sheet) = cell.borrow().as_ref() {
+                    sheet.save_if_open("a sheet in another host");
+                }
+            });
+        }
     }
 );
 
@@ -503,8 +530,29 @@ fn system_settings_running() -> bool {
         > 0
 }
 
-/// Register the process-wide observer for the saver stopping and for sleep
-/// (once; on the main thread).
+/// The distributed notification a new Options sheet sends, with this
+/// process's id as its object (sandboxed hosts may send a string, nothing
+/// more), so that other NoSignal hosts save and close theirs.
+const OPTIONS_OPENED: &str = "com.kay-dutch.nosignal.options-opened";
+
+/// Tell the other NoSignal hosts that this one now shows the Options sheet.
+fn announce_options() {
+    let pid = NSString::from_str(&std::process::id().to_string());
+    // SAFETY: a notification name and a string object, as the distributed
+    // centre requires; no user info.
+    unsafe {
+        NSDistributedNotificationCenter::defaultCenter()
+            .postNotificationName_object_userInfo_deliverImmediately(
+                &NSString::from_str(OPTIONS_OPENED),
+                Some(&pid),
+                None,
+                true,
+            );
+    }
+}
+
+/// Register the process-wide observer for the saver stopping, for sleep and
+/// for other hosts' Options sheets (once; on the main thread).
 fn watch_lifecycle(mtm: MainThreadMarker) {
     LIFECYCLE.with(|cell| {
         cell.get_or_init(|| {
@@ -529,6 +577,12 @@ fn watch_lifecycle(mtm: MainThreadMarker) {
                         Some(objc2_app_kit::NSWorkspaceWillSleepNotification),
                         None,
                     );
+                NSDistributedNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                    &this,
+                    sel!(optionsOpened:),
+                    Some(&NSString::from_str(OPTIONS_OPENED)),
+                    None,
+                );
             }
             tracing::info!("watching for the saver stopping and for sleep");
             this
@@ -544,6 +598,9 @@ struct SheetIvars {
     ripple: Retained<NSPopUpButton>,
     effects: Retained<NSPopUpButton>,
     monitors: Vec<Retained<NSButton>>,
+    /// The panel the controls moved to when System Settings did not show
+    /// the sheet (see `SettingsSheet::check_shown`).
+    panel: RefCell<Option<Retained<NSPanel>>>,
 }
 
 define_class!(
@@ -560,22 +617,7 @@ define_class!(
     impl SettingsSheet {
         #[unsafe(method(save:))]
         fn save(&self, _sender: Option<&AnyObject>) {
-            let iv = self.ivars();
-            let index = |popup: &NSPopUpButton| popup.indexOfSelectedItem().max(0) as usize;
-            let mut settings = Settings {
-                shuffle: Shuffle::from_index(index(&iv.shuffle)),
-                walk: Walk::from_index(index(&iv.walk)),
-                effects: EffectsMode::from_index(index(&iv.effects)),
-                monitors: std::array::from_fn(|i| {
-                    iv.monitors.get(i).is_none_or(|b| b.state() == NSControlStateValueOn)
-                }),
-                ..Settings::default()
-            };
-            settings.set_ripple_index(index(&iv.ripple));
-            let settings = settings.normalized();
-            if let Err(e) = settings.save() {
-                tracing::error!(error = %e, "could not save settings");
-            }
+            self.write_settings();
             self.close();
         }
 
@@ -591,10 +633,68 @@ define_class!(
                 tracing::info!(url = PATREON_URL, opened, "support link");
             }
         }
+
+        /// A timed look at whether System Settings shows the sheet; `stage`
+        /// is the delay as text.
+        #[unsafe(method(checkShown:))]
+        fn check_shown_selector(&self, stage: &NSString) {
+            self.check_shown(&stage.to_string());
+        }
+
+        /// While the controls are in the panel: close it once System
+        /// Settings has gone.
+        #[unsafe(method(watchPanel:))]
+        fn watch_panel(&self, _sender: Option<&AnyObject>) {
+            if self.ivars().panel.borrow().is_none() {
+                return;
+            }
+            if system_settings_running() {
+                self.perform_later(sel!(watchPanel:), None, 0.5);
+            } else {
+                tracing::info!("System Settings closed: closing the Options panel");
+                self.close();
+            }
+        }
     }
 );
 
 impl SettingsSheet {
+    /// Save what the sheet shows.
+    fn write_settings(&self) {
+        let iv = self.ivars();
+        let index = |popup: &NSPopUpButton| popup.indexOfSelectedItem().max(0) as usize;
+        let mut settings = Settings {
+            shuffle: Shuffle::from_index(index(&iv.shuffle)),
+            walk: Walk::from_index(index(&iv.walk)),
+            effects: EffectsMode::from_index(index(&iv.effects)),
+            monitors: std::array::from_fn(|i| {
+                iv.monitors
+                    .get(i)
+                    .is_none_or(|b| b.state() == NSControlStateValueOn)
+            }),
+            ..Settings::default()
+        };
+        settings.set_ripple_index(index(&iv.ripple));
+        let settings = settings.normalized();
+        if let Err(e) = settings.save() {
+            tracing::error!(error = %e, "could not save settings");
+        }
+    }
+
+    /// If this sheet (or its panel) is still up, save what it shows and
+    /// close it, giving way to `newer`; returns whether it was up.
+    fn save_if_open(&self, newer: &str) -> bool {
+        let window = self.window();
+        let in_panel = self.ivars().panel.borrow().is_some();
+        if !in_panel && window.sheetParent().is_none() && !window.isVisible() {
+            return false;
+        }
+        tracing::info!(newer, "an Options sheet still up saves and closes");
+        self.write_settings();
+        self.close();
+        true
+    }
+
     /// Build the sheet showing `settings`.
     fn new(settings: Settings, mtm: MainThreadMarker) -> Retained<Self> {
         let (w, h) = (440.0, 366.0);
@@ -729,6 +829,7 @@ impl SettingsSheet {
             ripple,
             effects,
             monitors,
+            panel: RefCell::new(None),
         });
         // SAFETY: NSObject's plain init.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -779,9 +880,159 @@ impl SettingsSheet {
         self.ivars().window.clone()
     }
 
+    /// Call `selector` on this sheet after `delay` seconds, in every run
+    /// loop mode (the host may be in a modal one).
+    fn perform_later(&self, selector: objc2::runtime::Sel, arg: Option<&AnyObject>, delay: f64) {
+        let modes = NSArray::from_retained_slice(&[NSString::from_str("kCFRunLoopCommonModes")]);
+        // SAFETY: `performSelector:withObject:afterDelay:inModes:` retains
+        // the receiver and the argument until it fires; `selector` is a
+        // method of this class taking one object.
+        unsafe {
+            let _: () = msg_send![
+                self,
+                performSelector: selector,
+                withObject: arg,
+                afterDelay: delay,
+                inModes: &*modes
+            ];
+        }
+    }
+
+    /// Look at the sheet 0.1, 0.6 and 1.5 s after handing it over.
+    fn check_shown_later(&self) {
+        for stage in ["0.1", "0.6", "1.5"] {
+            let delay: f64 = stage.parse().expect("a number");
+            let arg = NSString::from_str(stage);
+            self.perform_later(sel!(checkShown:), Some(&arg), delay);
+        }
+    }
+
+    /// Whether System Settings shows the sheet; at 0.6 s, if it plainly
+    /// does not, move the controls to a panel of our own.
+    ///
+    /// After the screen saver list in System Settings is closed and opened
+    /// again, macOS 26 and 27 call `configureSheet` and begin the sheet in
+    /// this process, but the sheet never reaches System Settings: ViewBridge
+    /// holds it until the window it is attached to is joined to a view over
+    /// there, which no longer happens.  The pending sheet also keeps the
+    /// Options button dead until System Settings restarts.  Ending it frees
+    /// the button; the panel keeps the settings reachable (ascii-reef 1.0.6
+    /// and ReMystery do the same).  Shown means any of: the sheet's own
+    /// window is on screen (a plain host, like the test harness); System
+    /// Settings has an on-screen window of the sheet's size (how macOS 27
+    /// shows it: 440x366 there, between 0.1 and 0.6 s after the click); the
+    /// sheet reports itself visible (true by 0.6 s when shown, false while
+    /// it hangs, 2026-12-04).
+    fn check_shown(&self, stage: &str) {
+        if self.ivars().panel.borrow().is_some() {
+            return;
+        }
+        let window = self.window();
+        let Some(parent) = window.sheetParent() else {
+            tracing::info!(
+                stage,
+                visible = window.isVisible(),
+                "sheet check: not attached (ended or never begun)"
+            );
+            return;
+        };
+        let size = window.frame().size;
+        let windows = on_screen_windows();
+        let me = std::process::id() as i64;
+        let ours = windows
+            .iter()
+            .any(|w| w.number == window.windowNumber() as i64);
+        let similar: Vec<String> = windows
+            .iter()
+            .filter(|w| {
+                w.pid != me
+                    && (w.width - size.width).abs() <= 40.0
+                    && (w.height - size.height).abs() <= 60.0
+            })
+            .map(|w| {
+                format!(
+                    "{}[{}] {}x{} layer {}",
+                    w.owner, w.pid, w.width, w.height, w.layer
+                )
+            })
+            .collect();
+        let occluded_visible = window
+            .occlusionState()
+            .contains(NSWindowOcclusionState::Visible);
+        tracing::info!(
+            stage,
+            ours_on_screen = ours,
+            ?similar,
+            visible = window.isVisible(),
+            occluded_visible,
+            parent = parent.windowNumber(),
+            parent_on_screen = windows
+                .iter()
+                .any(|w| w.number == parent.windowNumber() as i64),
+            "sheet check"
+        );
+        let forced = std::env::var_os("NOSIGNAL_SHEET_FORCE_PANEL").is_some();
+        let shown = ours || !similar.is_empty() || occluded_visible;
+        if stage == "0.6" && (forced || !shown) {
+            self.move_to_panel(&parent, &windows);
+        }
+    }
+
+    /// End the pending sheet and show its controls in a floating panel over
+    /// System Settings.
+    fn move_to_panel(&self, parent: &NSWindow, windows: &[WindowInfo]) {
+        let mtm = MainThreadMarker::from(self);
+        let window = self.window();
+        parent.endSheet(&window);
+        window.orderOut(None);
+        let Some(content) = window.contentView() else {
+            return;
+        };
+        window.setContentView(None);
+        let size = content.frame().size;
+        let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+            NSPanel::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, 0.0), size),
+            NSWindowStyleMask::Titled | NSWindowStyleMask::NonactivatingPanel,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        // SAFETY: as for the sheet: the `Retained` owns the panel.
+        unsafe { panel.setReleasedWhenClosed(false) };
+        panel.setTitle(&NSString::from_str("NoSignal Options"));
+        panel.setContentView(Some(&content));
+        panel.setFloatingPanel(true);
+        panel.setHidesOnDeactivate(false);
+        // NSModalPanelWindowLevel: above System Settings' own windows.
+        panel.setLevel(8);
+        match system_settings_frame(windows, mtm) {
+            Some(frame) => {
+                let origin = NSPoint::new(
+                    frame.origin.x + (frame.size.width - size.width) / 2.0,
+                    frame.origin.y + (frame.size.height - size.height) / 2.0,
+                );
+                panel.setFrameOrigin(origin);
+            }
+            None => panel.center(),
+        }
+        panel.orderFrontRegardless();
+        panel.makeKeyWindow();
+        tracing::info!(
+            panel = panel.windowNumber(),
+            "System Settings did not show the sheet: ended it and opened the Options panel"
+        );
+        self.ivars().panel.replace(Some(panel));
+        self.perform_later(sel!(watchPanel:), None, 0.5);
+    }
+
     /// End the sheet the way the host began it, so its completion handler
     /// runs and System Settings can show the sheet again later.
     fn close(&self) {
+        if let Some(panel) = self.ivars().panel.take() {
+            panel.orderOut(None);
+            tracing::info!("Options panel closed");
+            return;
+        }
         let window = self.ivars().window.clone();
         let parent = window.sheetParent();
         match &parent {
@@ -790,6 +1041,107 @@ impl SettingsSheet {
         }
         tracing::info!(had_parent = parent.is_some(), "settings sheet closed");
     }
+}
+
+/// When the settings file was last written (`None` if there is none).
+fn settings_stamp() -> Option<std::time::SystemTime> {
+    std::fs::metadata(Settings::path()?).ok()?.modified().ok()
+}
+
+/// One on-screen window, as the window server describes it.
+#[derive(Debug)]
+struct WindowInfo {
+    number: i64,
+    pid: i64,
+    layer: i64,
+    owner: String,
+    /// Top-left origin, global coordinates of the window server.
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    /// Returns a CFArray of CFDictionary, owned by the caller.
+    fn CGWindowListCopyWindowInfo(
+        option: u32,
+        relative_to: u32,
+    ) -> *mut NSArray<NSDictionary<NSString, AnyObject>>;
+}
+
+/// The windows on screen now (window bounds and owners need no permission;
+/// titles would, and are not asked for).
+fn on_screen_windows() -> Vec<WindowInfo> {
+    const ON_SCREEN_ONLY: u32 = 1;
+    const EXCLUDE_DESKTOP: u32 = 16;
+    // SAFETY: a "Copy" function: the array is ours to release, which
+    // `Retained::from_raw` takes over; CFArray and NSArray are toll-free
+    // bridged, as are the dictionaries, strings and numbers inside.
+    let Some(list) = (unsafe {
+        Retained::from_raw(CGWindowListCopyWindowInfo(
+            ON_SCREEN_ONLY | EXCLUDE_DESKTOP,
+            0,
+        ))
+    }) else {
+        return Vec::new();
+    };
+    let number = |d: &NSDictionary<NSString, AnyObject>, key: &str| -> f64 {
+        d.objectForKey(&NSString::from_str(key))
+            .and_then(|o| o.downcast::<NSNumber>().ok())
+            .map_or(0.0, |n| n.doubleValue())
+    };
+    list.iter()
+        .map(|d| {
+            let bounds = d
+                .objectForKey(&NSString::from_str("kCGWindowBounds"))
+                .and_then(|o| o.downcast::<NSDictionary>().ok());
+            // SAFETY: the bounds dictionary maps the strings X, Y, Width and
+            // Height to numbers.
+            let bounds: Option<Retained<NSDictionary<NSString, AnyObject>>> =
+                bounds.map(|b| unsafe { Retained::cast_unchecked(b) });
+            let edge = |key: &str| bounds.as_ref().map_or(0.0, |b| number(b, key));
+            WindowInfo {
+                number: number(&d, "kCGWindowNumber") as i64,
+                pid: number(&d, "kCGWindowOwnerPID") as i64,
+                layer: number(&d, "kCGWindowLayer") as i64,
+                owner: d
+                    .objectForKey(&NSString::from_str("kCGWindowOwnerName"))
+                    .and_then(|o| o.downcast::<NSString>().ok())
+                    .map_or_else(String::new, |s| s.to_string()),
+                x: edge("X"),
+                y: edge("Y"),
+                width: edge("Width"),
+                height: edge("Height"),
+            }
+        })
+        .collect()
+}
+
+/// System Settings' main window, in AppKit screen coordinates.
+fn system_settings_frame(windows: &[WindowInfo], mtm: MainThreadMarker) -> Option<NSRect> {
+    let pids: Vec<i64> =
+        objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(
+            &NSString::from_str("com.apple.systempreferences"),
+        )
+        .iter()
+        .map(|app| {
+            // SAFETY: `processIdentifier` takes nothing and returns a pid_t.
+            let pid: i32 = unsafe { msg_send![&*app, processIdentifier] };
+            i64::from(pid)
+        })
+        .collect();
+    let main = windows
+        .iter()
+        .filter(|w| w.layer == 0 && pids.contains(&w.pid))
+        .max_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))?;
+    // The window server counts down from the top of the first screen.
+    let top = NSScreen::screens(mtm).iter().next()?.frame().size.height;
+    Some(NSRect::new(
+        NSPoint::new(main.x, top - main.y - main.height),
+        NSSize::new(main.width, main.height),
+    ))
 }
 
 /// `define_class!` creates the Objective-C class lazily, on first use from
@@ -920,6 +1272,38 @@ impl NoSignalView {
         true
     }
 
+    /// Start again with the new settings once the settings file changes.
+    ///
+    /// Options is served by another process, so a running view (the
+    /// little preview in System Settings above all) kept showing the old
+    /// settings until the next run.  Each view looks at the file's
+    /// modification time once a second; that also catches hand edits.
+    fn restart_if_settings_changed(&self) {
+        let iv = self.ivars();
+        if iv.state.borrow().is_none() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if iv
+            .settings_checked
+            .get()
+            .is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(1))
+        {
+            return;
+        }
+        iv.settings_checked.set(Some(now));
+        let stamp = settings_stamp();
+        if stamp == iv.settings_stamp.get() {
+            return;
+        }
+        tracing::info!("the settings changed: starting again with the new ones");
+        iv.state.borrow_mut().take();
+        // The monitor switches may have changed too.
+        iv.placed.set(false);
+        self.ensure_engine();
+        self.send_size();
+    }
+
     /// Start (or join) the engine once this view runs the saver and has an
     /// area to show it in.
     fn ensure_engine(&self) {
@@ -958,6 +1342,7 @@ impl NoSignalView {
         if !iv.enabled.get() {
             return;
         }
+        iv.settings_stamp.set(settings_stamp());
         if let Some((engine, index)) = attach(preview, iv.monitor.get(), mtm) {
             tracing::info!(monitor = iv.monitor.get() + 1, index, "engine attached");
             *iv.state.borrow_mut() = Some(State {

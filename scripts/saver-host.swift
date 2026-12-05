@@ -5,6 +5,7 @@
 //   swiftc -O scripts/saver-host.swift -o /tmp/saver-host
 //   /tmp/saver-host dist/NoSignal.saver /tmp/saver.png 8      # seconds
 //   SAVER_HOST_ROUNDS=3 /tmp/saver-host ...   # Options clicked three times
+//   SAVER_HOST_HOLD=8 /tmp/saver-host ...     # show the sheet, press nothing for 8 s
 //
 import AppKit
 import ScreenSaver
@@ -66,6 +67,9 @@ func allSubviews(_ v: NSView) -> [NSView] { v.subviews + v.subviews.flatMap(allS
 // click Save, and check the sheet really ended.  SAVER_HOST_ALL_OFF=1 unticks
 // every monitor instead of only monitor 2.
 let rounds = Int(ProcessInfo.processInfo.environment["SAVER_HOST_ROUNDS"] ?? "1") ?? 1
+// SAVER_HOST_HOLD=N: show one sheet and press nothing for N seconds (another
+// host opening Options should make it save and close); exit 0 if it ended.
+let hold = Double(ProcessInfo.processInfo.environment["SAVER_HOST_HOLD"] ?? "")
 var ended = 0
 
 func exerciseSheet(_ round: Int) {
@@ -82,6 +86,15 @@ func exerciseSheet(_ round: Int) {
     window.beginSheet(sheet) { _ in
         ended += 1
         print("round \(round): sheet ended")
+    }
+    if let hold = hold {
+        print("holding the sheet for \(hold)s")
+        DispatchQueue.main.asyncAfter(deadline: .now() + hold) {
+            print("held sheet ended: \(ended == 1)")
+            view.stopAnimation()
+            exit(ended == 1 ? 0 : 1)
+        }
+        return
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
         let attached = sheet.sheetParent != nil && sheet.isVisible

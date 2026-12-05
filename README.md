@@ -79,14 +79,7 @@ Screen Saver) or **Settings** in the Windows screen saver panel:
 - **Reception effects:** a fresh one on every channel, one per channel, or
   the same on every screen at once (the default).
 
-**Options does nothing on the Mac?** That is a macOS bug that hits every
-third-party screen saver after you switch between savers. Quit System
-Settings (⌘Q) and open it again; if that is not enough, run this in
-Terminal and reopen it:
-
-```
-killall legacyScreenSaver; killall "System Settings"
-```
+**Options that just work on macOS.** NoSignal automatically handles a macOS quirk that can prevent screen saver settings from opening, ensuring you can always access and change your options without restarting System Settings.
 
 ## Questions
 
