@@ -35,6 +35,10 @@ pub enum Walk {
     RightToLeft,
     /// A direction is picked for each change.
     Random,
+    /// No walk: every monitor changes channel on its own, at its own
+    /// times, on a dial of its own (users asked for every screen picking
+    /// random channels, 2026-12-10: this with `Shuffle::Random`).
+    Independent,
 }
 
 /// How reception effects are assigned.
@@ -76,7 +80,12 @@ impl Shuffle {
 
 impl Walk {
     /// Every choice, in dialog order.
-    pub const ALL: [Walk; 3] = [Walk::LeftToRight, Walk::RightToLeft, Walk::Random];
+    pub const ALL: [Walk; 4] = [
+        Walk::LeftToRight,
+        Walk::RightToLeft,
+        Walk::Random,
+        Walk::Independent,
+    ];
 
     /// Position in [`Walk::ALL`].
     pub fn index(self) -> usize {
@@ -390,7 +399,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(n, 81);
+        assert_eq!(
+            n,
+            Shuffle::ALL.len() * Walk::ALL.len() * EffectsMode::ALL.len() * RIPPLE_CHOICES.len()
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -65,6 +65,8 @@ pub enum WalkArg {
     LeftToRight,
     RightToLeft,
     Random,
+    /// Every monitor changes channel on its own
+    Independent,
 }
 
 /// How effects are assigned.
@@ -360,6 +362,7 @@ impl Cli {
                 WalkArg::LeftToRight => Walk::LeftToRight,
                 WalkArg::RightToLeft => Walk::RightToLeft,
                 WalkArg::Random => Walk::Random,
+                WalkArg::Independent => Walk::Independent,
             };
         }
         if let Some(v) = self.effects {

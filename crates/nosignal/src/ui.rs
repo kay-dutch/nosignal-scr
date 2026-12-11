@@ -20,7 +20,7 @@ use crate::present;
 
 /// Dialog size in logical pixels.
 const WIDTH: f32 = 540.0;
-const HEIGHT: f32 = 650.0;
+const HEIGHT: f32 = 676.0;
 
 const BACKGROUND: [u8; 3] = [24, 24, 30];
 const PANEL: [u8; 3] = [36, 36, 46];
@@ -141,6 +141,12 @@ fn layout() -> Vec<Widget> {
         Action::Walk(Walk::Random),
         "Random direction each time",
     );
+    radio(
+        &mut v,
+        &mut y,
+        Action::Walk(Walk::Independent),
+        "Every screen on its own",
+    );
     y += 40.0;
     radio(&mut v, &mut y, Action::RippleTenths(5), "Half a second");
     radio(&mut v, &mut y, Action::RippleTenths(10), "One second");
@@ -194,19 +200,29 @@ fn layout() -> Vec<Widget> {
     v
 }
 
-/// Section headings, at the same logical positions as the layout.
-fn headings() -> Vec<(f32, &'static str)> {
+/// Section headings, at the same logical positions as the layout.  `main`
+/// is the main display's place among the monitors, left to right, when
+/// known: Windows numbers displays from the main one, the saver from the
+/// left, so the heading says which box that is.
+fn headings(main: Option<usize>) -> Vec<(f32, String)> {
     let row = 26.0;
     let y0 = 70.0;
+    let monitors = match main {
+        Some(i) => format!("Monitors, left to right (main: {})", i + 1),
+        None => "Monitors, left to right".to_string(),
+    };
     vec![
-        (y0 - 10.0, "Channel order"),
-        (y0 + 3.0 * row + 30.0, "Monitors, left to right"),
+        (y0 - 10.0, "Channel order".to_string()),
+        (y0 + 3.0 * row + 30.0, monitors),
         (
             y0 + 4.0 * row + 70.0,
-            "Walk channel changes across monitors",
+            "Walk channel changes across monitors".to_string(),
         ),
-        (y0 + 7.0 * row + 110.0, "Transition delay between monitors"),
-        (y0 + 10.0 * row + 150.0, "Reception effects"),
+        (
+            y0 + 8.0 * row + 110.0,
+            "Transition delay between monitors".to_string(),
+        ),
+        (y0 + 11.0 * row + 150.0, "Reception effects".to_string()),
     ]
 }
 
@@ -233,6 +249,10 @@ struct Dialog {
     outcome: Option<Outcome>,
     /// Why the last Save failed, shown above the buttons until it works.
     save_error: Option<String>,
+    /// Monitors connected, and the main one's place among them, left to
+    /// right as the saver counts them (known once the window exists).
+    connected: usize,
+    main_monitor: Option<usize>,
     opened: std::time::Instant,
     /// Development aids: close after, and save a PNG of the dialog after.
     exit_after: Option<std::time::Duration>,
@@ -252,11 +272,29 @@ impl Dialog {
             Action::Shuffle(s) => self.settings.shuffle = s,
             Action::Walk(w) => self.settings.walk = w,
             Action::Effects(e) => self.settings.effects = e,
+            // Any box can be ticked or unticked in any order: refusing to
+            // untick the last ticked one silently stopped users from going
+            // from "1 only" to "2 only" (they had to tick 2 first, and
+            // nothing said so).  Save checks the result instead.
             Action::Monitor(i) => {
-                let on = self.settings.monitor_enabled(i);
-                if !self.settings.set_monitor(i, !on) {
-                    info!(monitor = i + 1, "at least one monitor must stay on");
+                if let Some(slot) = self.settings.monitors.get_mut(i) {
+                    *slot = !*slot;
                 }
+                self.save_error = None;
+            }
+            Action::Save
+                if !self
+                    .settings
+                    .monitors
+                    .iter()
+                    .take(self.connected.max(1))
+                    .any(|&m| m) =>
+            {
+                info!(
+                    connected = self.connected,
+                    "no connected monitor ticked; not saving"
+                );
+                self.save_error = Some("tick at least one connected monitor".to_string());
             }
             Action::RippleTenths(t) => self.settings.ripple = t as f32 / 10.0,
             Action::Save => match self.settings.save() {
@@ -342,7 +380,7 @@ impl Dialog {
                 1.0,
                 0.0..pw as f32,
             );
-            for (y, text) in headings() {
+            for (y, text) in headings(self.main_monitor) {
                 t.draw_on(
                     &mut canvas,
                     Face::Condensed,
@@ -537,6 +575,16 @@ impl ApplicationHandler for Dialog {
         if self.window.is_some() {
             return;
         }
+        // The monitors as the saver counts them: left to right.
+        let mut monitors: Vec<_> = event_loop.available_monitors().collect();
+        monitors.sort_by_key(|m| (m.position().x, m.position().y));
+        if !monitors.is_empty() {
+            self.connected = monitors.len();
+            self.main_monitor = event_loop
+                .primary_monitor()
+                .and_then(|p| monitors.iter().position(|m| *m == p));
+        }
+        info!(connected = self.connected, main = ?self.main_monitor.map(|i| i + 1), "monitors");
         let attrs = Window::default_attributes()
             .with_title("NoSignal settings")
             .with_inner_size(LogicalSize::new(WIDTH, HEIGHT))
@@ -671,6 +719,8 @@ pub fn run(
         rgb: Vec::new(),
         outcome: None,
         save_error: None,
+        connected: MAX_MONITORS,
+        main_monitor: None,
         opened: std::time::Instant::now(),
         exit_after,
         snapshot_after,

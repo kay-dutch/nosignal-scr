@@ -76,6 +76,9 @@ impl Config {
     pub fn apply_settings(&mut self, settings: &Settings) {
         let settings = settings.clone().normalized();
         self.engine.walk = settings.walk;
+        if settings.walk == Walk::Independent {
+            self.engine.choreography = Choreography::Independent;
+        }
         self.engine.effects = settings.effects;
         self.engine.shuffle = settings.shuffle;
         self.engine.enabled = settings.monitors.to_vec();

@@ -441,12 +441,27 @@ impl Schedule {
         }
         let first_dwell = lineup.dwell_for(0, 0);
         let first_change = start + (first_dwell + Duration::from_millis(800)).max(SWITCH_ON);
+        let mut lineups = vec![Arc::clone(&lineup); n];
+        let mut change_at = vec![first_change; n];
+        if cfg.choreography == Choreography::Independent {
+            // Every monitor on its own: a dial of its own (the same
+            // channels in another order; static stays first) and a first
+            // change of its own, so they do not move in step.
+            for i in 0..n {
+                change_at[i] += Duration::from_millis(rng.u64(0..3000));
+                if i > 0 {
+                    let l = Arc::new(lineup.reshuffled(&mut rng));
+                    pending.push((start, i, Command::Lineup(Arc::clone(&l))));
+                    lineups[i] = l;
+                }
+            }
+        }
         Self {
-            lineups: vec![lineup; n],
+            lineups,
             channel: vec![0; n],
             cycle: vec![0; n],
             changes: vec![0; n],
-            change_at: vec![first_change; n],
+            change_at,
             pending,
             cfg,
             rng,
@@ -463,7 +478,9 @@ impl Schedule {
             .filter(|&i| self.enabled(i))
             .collect();
         let right_to_left = match self.cfg.walk {
-            Walk::LeftToRight => false,
+            // Independent monitors do not walk; should a change still reach
+            // them all at once (a manual flip), go left to right.
+            Walk::LeftToRight | Walk::Independent => false,
             Walk::RightToLeft => true,
             Walk::Random => self.rng.bool(),
         };
@@ -787,6 +804,57 @@ mod tests {
             tunes(&later),
             vec![(0, 1, None)],
             "then the leftmost, one ripple later"
+        );
+    }
+
+    #[test]
+    fn every_screen_on_its_own_picks_its_own_random_channels() {
+        // "Every screen on its own" with "Completely random": each monitor
+        // gets a dial of its own and changes channel at its own times.
+        let mut config = crate::Config::default();
+        config.apply_settings(&crate::Settings {
+            walk: Walk::Independent,
+            shuffle: Shuffle::Random,
+            ..crate::Settings::default()
+        });
+        assert_eq!(config.engine.choreography, Choreography::Independent);
+        let (mut s, start) = schedule(ScheduleConfig::from_engine(&config.engine), 3);
+        let mut first = s.tick(start);
+        let own_dials: Vec<usize> = first
+            .iter()
+            .filter(|(_, c)| matches!(c, Command::Lineup(_)))
+            .map(|(i, _)| *i)
+            .collect();
+        assert_eq!(
+            own_dials,
+            vec![1, 2],
+            "monitors 2 and 3 get dials of their own"
+        );
+        let mut seen: Vec<Vec<usize>> = vec![Vec::new(); 3];
+        let mut together = 0;
+        let mut t = start;
+        while t < start + Duration::from_secs(600) {
+            let tuned = tunes(&first);
+            if tuned.len() == 3 {
+                together += 1;
+            }
+            for (i, channel, _) in tuned {
+                seen[i].push(channel);
+            }
+            t += Duration::from_millis(100);
+            first = s.tick(t);
+        }
+        assert!(
+            seen.iter().all(|v| v.len() >= 10),
+            "every monitor keeps changing: {seen:?}"
+        );
+        assert!(
+            seen[0] != seen[1] && seen[1] != seen[2] && seen[0] != seen[2],
+            "each monitor follows its own random channels: {seen:?}"
+        );
+        assert_eq!(
+            together, 0,
+            "the monitors never all change at the same moment"
         );
     }
 

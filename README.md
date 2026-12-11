@@ -75,7 +75,10 @@ Screen Saver) or **Settings** in the Windows screen saver panel:
 - **Monitors:** untick a screen to keep using it while the saver runs
   (on Windows; on a Mac it stays black). One always stays on.
 - **Walk across monitors:** left to right (the default), right to left, or
-  random, with half a second, one second or three seconds between screens.
+  random, with half a second, one second or three seconds between screens;
+  or **every screen on its own**, each with its own channels and timing.
+  Pick it with **Completely random** and every screen tunes to random
+  channels of its own.
 - **Reception effects:** a fresh one on every channel, one per channel, or
   the same on every screen at once (the default).
 

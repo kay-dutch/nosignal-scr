@@ -796,6 +796,7 @@ impl SettingsSheet {
                 "Left to right",
                 "Right to left",
                 "Random direction each time",
+                "Every screen on its own",
             ],
             settings.walk.index() as isize,
         );
