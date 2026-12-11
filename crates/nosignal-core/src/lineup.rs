@@ -134,6 +134,32 @@ impl Lineup {
         candidates[rng.usize(0..candidates.len())]
     }
 
+    /// Like [`Lineup::random_next`], but never a channel receiving one of
+    /// the `busy` stations (what the other monitors show), so screens that
+    /// each pick their own random channels never show the same one.  When
+    /// every other channel is busy (fewer stations than screens), any
+    /// random channel will do.
+    pub fn random_next_avoiding(
+        &self,
+        current: usize,
+        busy: &[StationRef],
+        rng: &mut fastrand::Rng,
+    ) -> usize {
+        let free = |i: usize| i != current && !busy.contains(&self.channels[i].station);
+        let family = self.channels.get(current).map(|c| c.family.as_str());
+        let other_family: Vec<usize> = (0..self.channels.len())
+            .filter(|&i| free(i) && Some(self.channels[i].family.as_str()) != family)
+            .collect();
+        if !other_family.is_empty() {
+            return other_family[rng.usize(0..other_family.len())];
+        }
+        let any: Vec<usize> = (0..self.channels.len()).filter(|&i| free(i)).collect();
+        if !any.is_empty() {
+            return any[rng.usize(0..any.len())];
+        }
+        self.random_next(current, rng)
+    }
+
     /// Deal every channel a fixed effect, for the "effects stick to the
     /// channel" mode.
     pub fn with_sticky_effects(mut self, rng: &mut fastrand::Rng) -> Self {
@@ -476,6 +502,29 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn random_next_avoiding_skips_busy_stations() {
+        let s = stations(&["ueit", "ptv 01", "bnt", "multiburst"]);
+        let mut rng = fastrand::Rng::with_seed(1);
+        let l = Lineup::generate(&s, ColorBars::Normal, Dwell::default(), &mut rng);
+        let all: Vec<StationRef> = l.channels.iter().map(|c| c.station).collect();
+        for seed in 0..200 {
+            let mut rng = fastrand::Rng::with_seed(seed);
+            // Two other screens show the first two non-static channels.
+            let busy = [all[1], all[2]];
+            let c = l.random_next_avoiding(3, &busy, &mut rng);
+            assert_ne!(c, 3, "never the channel showing now");
+            assert!(
+                !busy.contains(&l.channels[c].station),
+                "seed {seed}: picked a busy station"
+            );
+        }
+        // Everything else busy: any other channel will do.
+        let mut rng = fastrand::Rng::with_seed(2);
+        let c = l.random_next_avoiding(0, &all, &mut rng);
+        assert_ne!(c, 0);
     }
 
     #[test]

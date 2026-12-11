@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "nosignal"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "nosignal-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "fastrand",
@@ -1043,7 +1043,7 @@ dependencies = [
 
 [[package]]
 name = "nosignal-saver"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cc",
  "nosignal-core",

@@ -78,7 +78,7 @@ Screen Saver) or **Settings** in the Windows screen saver panel:
   random, with half a second, one second or three seconds between screens;
   or **every screen on its own**, each with its own channels and timing.
   Pick it with **Completely random** and every screen tunes to random
-  channels of its own.
+  channels of its own, never the one another screen is showing.
 - **Reception effects:** a fresh one on every channel, one per channel, or
   the same on every screen at once (the default).
 

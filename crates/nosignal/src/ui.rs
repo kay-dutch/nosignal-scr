@@ -249,9 +249,8 @@ struct Dialog {
     outcome: Option<Outcome>,
     /// Why the last Save failed, shown above the buttons until it works.
     save_error: Option<String>,
-    /// Monitors connected, and the main one's place among them, left to
-    /// right as the saver counts them (known once the window exists).
-    connected: usize,
+    /// The main display's place among the monitors, left to right as the
+    /// saver counts them (known once the window exists).
     main_monitor: Option<usize>,
     opened: std::time::Instant,
     /// Development aids: close after, and save a PNG of the dialog after.
@@ -272,29 +271,17 @@ impl Dialog {
             Action::Shuffle(s) => self.settings.shuffle = s,
             Action::Walk(w) => self.settings.walk = w,
             Action::Effects(e) => self.settings.effects = e,
-            // Any box can be ticked or unticked in any order: refusing to
-            // untick the last ticked one silently stopped users from going
-            // from "1 only" to "2 only" (they had to tick 2 first, and
-            // nothing said so).  Save checks the result instead.
+            // The rule for all our savers (2026-12-11): the boxes tick and
+            // untick freely, in any order, and Save always saves; with none
+            // ticked, saving switches the first one on (`Settings::save`
+            // normalises), and a ticked monitor that is not connected is
+            // handled when the saver runs (`active_monitors`).  Refusing
+            // either step stopped users from going from "1 only" to
+            // "2 only".
             Action::Monitor(i) => {
                 if let Some(slot) = self.settings.monitors.get_mut(i) {
                     *slot = !*slot;
                 }
-                self.save_error = None;
-            }
-            Action::Save
-                if !self
-                    .settings
-                    .monitors
-                    .iter()
-                    .take(self.connected.max(1))
-                    .any(|&m| m) =>
-            {
-                info!(
-                    connected = self.connected,
-                    "no connected monitor ticked; not saving"
-                );
-                self.save_error = Some("tick at least one connected monitor".to_string());
             }
             Action::RippleTenths(t) => self.settings.ripple = t as f32 / 10.0,
             Action::Save => match self.settings.save() {
@@ -578,13 +565,10 @@ impl ApplicationHandler for Dialog {
         // The monitors as the saver counts them: left to right.
         let mut monitors: Vec<_> = event_loop.available_monitors().collect();
         monitors.sort_by_key(|m| (m.position().x, m.position().y));
-        if !monitors.is_empty() {
-            self.connected = monitors.len();
-            self.main_monitor = event_loop
-                .primary_monitor()
-                .and_then(|p| monitors.iter().position(|m| *m == p));
-        }
-        info!(connected = self.connected, main = ?self.main_monitor.map(|i| i + 1), "monitors");
+        self.main_monitor = event_loop
+            .primary_monitor()
+            .and_then(|p| monitors.iter().position(|m| *m == p));
+        info!(connected = monitors.len(), main = ?self.main_monitor.map(|i| i + 1), "monitors");
         let attrs = Window::default_attributes()
             .with_title("NoSignal settings")
             .with_inner_size(LogicalSize::new(WIDTH, HEIGHT))
@@ -719,7 +703,6 @@ pub fn run(
         rgb: Vec::new(),
         outcome: None,
         save_error: None,
-        connected: MAX_MONITORS,
         main_monitor: None,
         opened: std::time::Instant::now(),
         exit_after,

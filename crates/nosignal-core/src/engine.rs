@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::lineup::{Effect, Lineup};
+use crate::lineup::{Effect, Lineup, StationRef};
 use crate::priority::lower_thread_priority;
 use crate::set::{Set, SetConfig};
 use crate::settings::{EffectsMode, Shuffle, Walk};
@@ -558,9 +558,25 @@ impl Schedule {
     }
 
     /// The channel after `current` on monitor `i`: the next on the dial, or
-    /// a random one when the dial is "completely random".
+    /// a random one when the dial is "completely random".  Monitors on their
+    /// own pick random channels that no other monitor shows at the time
+    /// (the owner's wish, 2026-12-11: screens never match).
     fn next_channel(&mut self, i: usize, current: usize) -> usize {
-        if self.cfg.shuffle == Shuffle::Random {
+        if self.cfg.shuffle == Shuffle::Random && self.cfg.choreography == Choreography::Independent
+        {
+            let busy: Vec<StationRef> = self
+                .enabled_monitors()
+                .into_iter()
+                .filter(|&j| j != i)
+                .filter_map(|j| {
+                    self.lineups[j]
+                        .channels
+                        .get(self.channel[j])
+                        .map(|c| c.station)
+                })
+                .collect();
+            self.lineups[i].random_next_avoiding(current, &busy, &mut self.rng)
+        } else if self.cfg.shuffle == Shuffle::Random {
             self.lineups[i].random_next(current, &mut self.rng)
         } else {
             (current + 1) % self.lineups[i].len().max(1)
@@ -810,7 +826,8 @@ mod tests {
     #[test]
     fn every_screen_on_its_own_picks_its_own_random_channels() {
         // "Every screen on its own" with "Completely random": each monitor
-        // gets a dial of its own and changes channel at its own times.
+        // gets a dial of its own, changes channel at its own times, and
+        // never shows what another monitor shows.
         let mut config = crate::Config::default();
         config.apply_settings(&crate::Settings {
             walk: Walk::Independent,
@@ -840,6 +857,22 @@ mod tests {
             }
             for (i, channel, _) in tuned {
                 seen[i].push(channel);
+            }
+            // No two screens on the same station, once they have left the
+            // snow they all warm up on.
+            for a in 0..3 {
+                for b in a + 1..3 {
+                    if s.changes[a] == 0 && s.changes[b] == 0 {
+                        continue;
+                    }
+                    let station = |m: usize| s.lineups[m].channels[s.channel[m]].station;
+                    assert_ne!(
+                        station(a),
+                        station(b),
+                        "monitors {a} and {b} match at {:?}",
+                        t - start
+                    );
+                }
             }
             t += Duration::from_millis(100);
             first = s.tick(t);

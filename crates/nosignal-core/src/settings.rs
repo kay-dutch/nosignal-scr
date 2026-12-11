@@ -228,19 +228,6 @@ impl Settings {
         self
     }
 
-    /// Switch monitor `index` on or off.  Switching off the last monitor
-    /// that is on is refused; returns whether the change was made.
-    pub fn set_monitor(&mut self, index: usize, on: bool) -> bool {
-        let Some(slot) = self.monitors.get(index) else {
-            return false;
-        };
-        if !on && *slot && self.monitors.iter().filter(|&&m| m).count() == 1 {
-            return false;
-        }
-        self.monitors[index] = on;
-        true
-    }
-
     /// Position of the current transition delay in [`RIPPLE_CHOICES`]
     /// (the closest one).
     pub fn ripple_index(&self) -> usize {
@@ -450,11 +437,51 @@ mod tests {
             [false, true, false, false, true, true]
         );
         assert!(active_monitors(&[true; 4], 0).is_empty());
+        // "2 and 3" ticked: a laptop alone runs its one screen; with three
+        // screens 2 and 3 run; a fourth screen past the switches runs too.
+        assert_eq!(active_monitors(&[false, true, true], 1), [true]);
+        assert_eq!(
+            active_monitors(&[false, true, true], 3),
+            [false, true, true]
+        );
+        assert_eq!(
+            active_monitors(&[false, true, true], 4),
+            [false, true, true, true]
+        );
+        assert!(active_monitors(&[false, true, true], 0).is_empty());
         let s = Settings {
             monitors: [false, true, true, true],
             ..Settings::default()
         };
         assert_eq!(s.monitors_for(1), [true]);
+    }
+
+    #[test]
+    fn saving_with_every_screen_off_saves_the_first_on() {
+        // The rule for all our savers (2026-12-11): the boxes tick freely
+        // and Save always saves; none ticked saves the first one on.
+        let dir = std::env::temp_dir().join(format!("nosignal-save-rule-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let none = Settings {
+            monitors: [false; MAX_MONITORS],
+            ..Settings::default()
+        };
+        none.save_to(&path).unwrap();
+        assert_eq!(
+            Settings::load_from(&path).monitors,
+            [true, false, false, false]
+        );
+        // "2 only" stays "2 only".
+        let two = Settings {
+            monitors: [false, true, false, false],
+            ..Settings::default()
+        };
+        two.save_to(&path).unwrap();
+        assert_eq!(
+            Settings::load_from(&path).monitors,
+            [false, true, false, false]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -476,17 +503,6 @@ mod tests {
             [true, false, false, false]
         );
         std::fs::remove_dir_all(&dir).unwrap();
-        // The dialog cannot switch off the last one.
-        let mut s = Settings {
-            monitors: [false, true, false, false],
-            ..Settings::default()
-        };
-        assert!(!s.set_monitor(1, false));
-        assert_eq!(s.monitors, [false, true, false, false]);
-        assert!(s.set_monitor(0, true));
-        assert!(s.set_monitor(1, false));
-        assert_eq!(s.monitors, [true, false, false, false]);
-        assert!(!s.set_monitor(9, true));
         // Nonsense delays fall back.
         let s = Settings::parse("ripple = -5").unwrap();
         assert_eq!(s.ripple, 0.5);
